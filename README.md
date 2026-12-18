@@ -15,9 +15,11 @@ There are two front ends that use the same protocol:
 | Filter (adaptive / low-pass) | yes | no |
 | Automatic CANFD → CAN switch | yes | yes |
 
-![Web app in demo mode (simulated data)](docs/images/web_viewer_demo.gif)
+![Web app reading a real PX6D-75 that is pushed by hand](docs/images/px6d_real_sensor.gif)
 
-*Web app in **Demo** mode with simulated data: live plots, 3D view rotation, recording, and the filter on/off.*
+*Web app reading a **real PX6D-75**, firmware L1.0.1, polled at 200 Hz. The sensor is zeroed, then pushed and twisted by hand
+while a CSV recording runs. (The sample rate shown is a little under 200 Hz because this capture ran the app in
+headless Chrome over a serial bridge.)*
 
 ## Hardware
 
@@ -172,8 +174,6 @@ with PX6D(rate=500) as sensor:
         print(f"{fz:+.2f} N")
 ```
 
-![Python viewer with the real sensor, pressed by hand a few times](docs/images/python_viewer_real_sensor.png)
-
 ## Protocol summary
 
 **Damiao USB2CAN serial framing** at 921600 baud (from Damiao's open-source `DM_CAN.py`):
@@ -219,7 +219,7 @@ tests/
   test_px6d.py           Python tests        python -m unittest discover -s tests
   test_web_core.mjs      web app core tests  node --test tests/test_web_core.mjs
 docs/
-  images/                screenshots and the demo GIF
+  images/                README animation (real sensor)
   ref/                   reference material (manual section 5.5 from PaXini)
 data/                    CSV recordings (ignored by git)
 ```

@@ -527,7 +527,7 @@ function recordingName(date, label) {
 function niceCeil(x, floor) {
   x = Math.max(x, floor);
   const base = Math.pow(10, Math.floor(Math.log10(x)));
-  for (const k of [1, 1.5, 2, 3, 5, 7.5, 10]) if (k * base >= x * (1 - 1e-9)) return k * base;
+  for (const k of [1, 1.5, 2, 3, 5, 7.5, 10]) if (k * base >= x * (1 - 1e-9)) return +(k * base).toPrecision(6);
   return 10 * base;
 }
 

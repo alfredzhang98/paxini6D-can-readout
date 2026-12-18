@@ -112,5 +112,5 @@ test("low-pass filter: removes 100 Hz, keeps 1 Hz, starts without a jump", () =>
 });
 
 test("niceCeil", () => {
-  assert.equal(core.niceCeil(0.3, 1), 1); assert.equal(core.niceCeil(23, 1), 30); assert.equal(core.niceCeil(0.06, 0.05), 0.075);
+  assert.equal(core.niceCeil(0.3, 1), 1); assert.equal(core.niceCeil(23, 1), 30); assert.equal(core.niceCeil(0.06, 0.05), 0.075); assert.equal(core.niceCeil(0.14, 0.05), 0.15); assert.equal(core.niceCeil(0.29, 0.05), 0.3);
 });
