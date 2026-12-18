@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaXini PX6D Viewer</title>
+<!--
+  PaXini PX6D six-axis force/torque sensor viewer.
+  Open this file in Chrome or Edge (Windows, macOS, Linux). No install, no internet needed.
+  Hardware: PX6D in CAN 2.0 mode (1 Mbps, device ID 0x7F) on a Damiao USB2CAN adapter (USB CDC serial).
+  Protocols: PX6D manual section 5.4 / 5.5; Damiao USB2CAN serial framing (DM_CAN.py).
+-->
+<style>
+  :root {
+    --page: #0b0b0b; --surface: #191919; --raised: #222222; --grid: #383838;
+    --ink: #efefef; --ink2: #9c9c9c; --ink3: #6f6f6f;
+    --x: #eb6263; --y: #199e70; --z: #338ced; --moment: #d28e05;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--page); color: var(--ink);
+    font: 13px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  button, select, input { font: inherit; color: var(--ink); }
+  button, select { background: var(--surface); border: 1px solid var(--grid); border-radius: 6px;
+    padding: 5px 11px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled), select:hover { border-color: var(--ink2); }
+  button:disabled { color: var(--ink3); cursor: default; }
+  button.primary { background: #2b2b2b; border-color: #555; }
+  input[type=number], input[type=text] { background: var(--page); border: 1px solid var(--grid);
+    border-radius: 6px; padding: 5px 8px; width: 100%; }
+  input[type=range] { accent-color: var(--ink2); }
+  label { color: var(--ink2); }
+
+  #app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; flex-wrap: wrap; }
+  .group { display: flex; align-items: center; gap: 6px; }
+  .sep { width: 1px; align-self: stretch; background: var(--grid); margin: 2px 4px; }
+  #status { flex: 1 1 260px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px;
+    vertical-align: 1px; background: var(--ink3); }
+  #saveBtn.rec { border-color: var(--critical); color: #fff; background: #3a1414; }
+  #saveBtn .recdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--critical); margin-right: 6px; vertical-align: 0; }
+  #saveBtn.rec .recdot { border-radius: 2px; }
+  #filterValue { color: var(--ink2); min-width: 64px; font-variant-numeric: tabular-nums; }
+
+  main { position: relative; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr);
+    gap: 8px; padding: 0 12px 12px; min-height: 0; }
+  .panel { background: var(--surface); border-radius: 8px; position: relative; min-height: 0; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #scenePanel { display: grid; grid-template-rows: auto 1fr auto; }
+  #readout { padding: 10px 14px 0; }
+  #readout .big { font-size: 22px; margin-right: 22px; font-variant-numeric: tabular-nums; }
+  #readout .sub { color: var(--ink2); }
+  #sceneLegend { padding: 4px 14px 10px; color: var(--ink2); font-size: 12px; }
+  #sceneLegend b { font-weight: 600; }
+  #resetView { position: absolute; right: 10px; top: 10px; font-size: 12px; padding: 3px 9px; }
+  #banner { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); text-align: center;
+    color: var(--ink2); pointer-events: none; max-width: 80%; }
+  #banner h2 { color: var(--ink); font-weight: 600; margin: 0 0 6px; font-size: 18px; }
+
+  /* recording drawer */
+  #drawer { position: absolute; top: 0; right: 12px; bottom: 12px; width: 340px; background: var(--raised);
+    border: 1px solid var(--grid); border-radius: 10px; box-shadow: -8px 0 30px rgba(0,0,0,.45);
+    transform: translateX(calc(100% + 24px)); transition: transform .2s ease; display: flex; flex-direction: column;
+    z-index: 5; }
+  #drawer.open { transform: none; }
+  #drawer .head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 6px; }
+  #drawer .head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+  #drawer .body { padding: 4px 14px 14px; overflow-y: auto; overflow-x: hidden; display: grid; gap: 12px;
+    grid-template-columns: minmax(0, 1fr); }
+  .field { display: grid; gap: 5px; }
+  .field .row { display: flex; gap: 6px; align-items: center; }
+  .field .row input { flex: 1; min-width: 0; }
+  .hint { color: var(--ink3); font-size: 12px; }
+  .warn { color: var(--warning); font-size: 12px; }
+  .check { display: flex; gap: 8px; align-items: center; color: var(--ink); }
+  #recStart { padding: 9px; font-size: 14px; }
+  #recStart.rec { background: #3a1414; border-color: var(--critical); }
+  .stats { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; font-variant-numeric: tabular-nums; }
+  .stats span { overflow-wrap: anywhere; }
+  .stats span:nth-child(odd) { color: var(--ink2); }
+  #recentList { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  #recentList li { color: var(--ink2); font-size: 12px; overflow-wrap: anywhere; }
+
+  /* device menu */
+  #menu { position: absolute; z-index: 6; background: var(--raised); border: 1px solid var(--grid);
+    border-radius: 8px; padding: 6px; display: none; min-width: 240px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  #menu.open { display: grid; gap: 4px; }
+  #menu button { text-align: left; border: none; background: transparent; }
+  #menu button:hover:not(:disabled) { background: #2d2d2d; }
+  #menu .field { padding: 4px 10px 6px; }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--raised);
+    border: 1px solid var(--grid); border-radius: 8px; padding: 8px 14px; display: none; z-index: 9; max-width: 80%; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="group">
+      <button id="connectBtn" class="primary" title="Choose the USB2CAN serial port (USB CDC)">Connect</button>
+      <button id="demoBtn" title="Run with simulated data, no hardware">Demo</button>
+      <label for="rateSel">Rate</label>
+      <select id="rateSel" title="Acquisition rate">
+        <option value="max">Max (~800 Hz)</option>
+        <option value="500">500 Hz</option>
+        <option value="200">200 Hz</option>
+        <option value="100">100 Hz</option>
+        <option value="50">50 Hz</option>
+      </select>
+    </div>
+    <div id="status"><span class="dot"></span><span id="statusText">Not connected</span></div>
+    <div class="group">
+      <label for="filterSel">Filter</label>
+      <select id="filterSel" title="Display and recording filter">
+        <option value="off">Off</option>
+        <option value="adaptive">Adaptive</option>
+        <option value="lowpass">Low-pass</option>
+      </select>
+      <input id="filterSlider" type="range" min="0" max="100" step="1" title="">
+      <span id="filterValue"></span>
+    </div>
+    <div class="sep"></div>
+    <div class="group">
+      <button id="zeroBtn" title="Use the current reading as zero (display and recording only)">Zero</button>
+      <button id="clearZeroBtn" title="Show raw sensor values again">Clear zero</button>
+      <button id="pauseBtn" title="Freeze the display; hover the plots to read past values (Space)">Pause</button>
+    </div>
+    <div class="sep"></div>
+    <div class="group">
+      <button id="saveBtn" title="Start recording CSV with the settings in the Recording panel"><span class="recdot"></span><span id="saveLabel">Save</span></button>
+      <button id="recPanelBtn" title="Recording settings">Recording ▸</button>
+      <button id="menuBtn" title="Device">Device ▾</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel" id="plotPanel"><canvas id="plotCanvas"></canvas></section>
+    <section class="panel" id="scenePanel">
+      <div id="readout"></div>
+      <div style="position:relative;min-height:0"><canvas id="sceneCanvas"></canvas>
+        <button id="resetView">Reset view</button></div>
+      <div id="sceneLegend"></div>
+    </section>
+    <div id="banner"></div>
+
+    <aside id="drawer" aria-label="Recording">
+      <div class="head"><h3>Recording</h3><button id="drawerClose" title="Close">✕</button></div>
+      <div class="body">
+        <div class="field">
+          <label>Save to</label>
+          <div class="row"><input id="folderName" type="text" readonly><button id="folderBtn">Choose…</button></div>
+          <div class="hint" id="folderHint">Pick the <b>data</b> folder next to this file. The browser remembers it.</div>
+        </div>
+        <div class="field">
+          <label for="saveRate">Save rate</label>
+          <select id="saveRate">
+            <option value="0">Every sample</option>
+            <option value="1000">1000 Hz</option>
+            <option value="500">500 Hz</option>
+            <option value="200">200 Hz</option>
+            <option value="100">100 Hz</option>
+            <option value="50">50 Hz</option>
+            <option value="20">20 Hz</option>
+            <option value="10">10 Hz</option>
+            <option value="1">1 Hz</option>
+          </select>
+          <div class="warn" id="rateWarn"></div>
+        </div>
+        <div class="field">
+          <label>Columns</label>
+          <label class="check"><input type="checkbox" id="colRaw" checked> Raw values</label>
+          <label class="check"><input type="checkbox" id="colFilt"> Filtered values</label>
+          <label class="check"><input type="checkbox" id="colZero" checked> Subtract zero offset</label>
+        </div>
+        <div class="field">
+          <label for="autoStop">Stop automatically after (s)</label>
+          <input id="autoStop" type="number" min="0" step="1" value="0">
+          <div class="hint">0 = record until you press Stop.</div>
+        </div>
+        <div class="field">
+          <label for="fileLabel">Label (optional)</label>
+          <input id="fileLabel" type="text" placeholder="e.g. trial1" maxlength="40">
+          <div class="hint" id="namePreview"></div>
+        </div>
+        <button id="recStart">Start recording</button>
+        <div class="stats" id="recStats"></div>
+        <div class="field">
+          <label>This session</label>
+          <ul id="recentList"><li>No recordings yet.</li></ul>
+        </div>
+      </div>
+    </aside>
+
+    <div id="menu">
+      <button id="tareBtn">Sensor tare (unloaded)</button>
+      <button id="setCanBtn">Set sensor to CAN 2.0, 1 Mbps…</button>
+      <button id="disconnectBtn">Disconnect</button>
+      <label class="check" style="padding:6px 10px" title="If the sensor answers but sends no force data, send the CANFD-to-CAN switch automatically"><input type="checkbox" id="autoCan"> Auto-switch CANFD → CAN</label>
+      <div class="field">
+        <label for="devId">Device ID (hex)</label>
+        <input id="devId" type="text" value="7F" maxlength="2">
+      </div>
+    </div>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+// ======================================================================= CORE-BEGIN
+// Protocol code without DOM access (also loaded by the Node test harness).
+
+const AXES = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"];
+const UNITS = ["N", "N", "N", "N·m", "N·m", "N·m"];
+const FULL_SCALE = [50, 50, 50, 2, 2, 2];          // PX6D-75 rated range
+const CMD = { SET_RATE: 0x02, STREAM_1K: 0x03, STOP: 0x04, SINGLE: 0x05, VERSION: 0x07, TARE: 0x10, PORT: 0x11 };
+const SET_CAN_1M = [0x11, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00];  // manual 5.5 (from PaXini)
+
+// Damiao USB2CAN: 30-byte serial packet that forwards one standard CAN frame (no tx feedback).
+function encodeCanFrame(canId, data) {
+  const p = new Uint8Array(30);
+  p.set([0x55, 0xAA, 0x1E, 0x03, 1, 0, 0, 0, 10, 0, 0, 0, 0]);
+  p[13] = canId & 0xFF; p[14] = (canId >> 8) & 0xFF;
+  p[18] = data.length;
+  p.set(data.slice(0, 8), 21);
+  return p;
+}
+
+// Received packets are 16 bytes: AA kind fmt id[4] data[8] 55. kind 0x11 = frame from the bus.
+class FrameParser {
+  constructor() { this.buf = new Uint8Array(0); this.skipped = 0; }
+  feed(chunk) {
+    const buf = new Uint8Array(this.buf.length + chunk.length);
+    buf.set(this.buf); buf.set(chunk, this.buf.length);
+    const kinds = [0x00, 0x01, 0x02, 0x03, 0x11, 0x12, 0x13, 0xEE];
+    const frames = []; let i = 0;
+    while (buf.length - i >= 16) {
+      if (buf[i] === 0xAA && buf[i + 15] === 0x55 && kinds.includes(buf[i + 1])) {
+        const id = (buf[i + 3] | buf[i + 4] << 8 | buf[i + 5] << 16 | buf[i + 6] << 24) >>> 0;
+        if (id <= 0x1FFFFFFF) { frames.push({ kind: buf[i + 1], id, data: buf.slice(i + 7, i + 15) }); i += 16; continue; }
+      }
+      i++; this.skipped++;
+    }
+    this.buf = buf.slice(i);
+    return frames;
+  }
+}
+
+// Joins 0x280/0x380/0x480 + id into one sample; an incomplete group is dropped, never mixed.
+class WrenchAssembler {
+  constructor(deviceId) { this.ids = [0x280, 0x380, 0x480].map(b => b + deviceId); this.parts = []; this.dropped = 0; }
+  feed(frame) {
+    const n = this.ids.indexOf(frame.id);
+    if (n < 0) return null;
+    if (n !== this.parts.length) { this.dropped++; this.parts = []; if (n !== 0) return null; }
+    this.parts.push(frame.data);
+    if (n !== 2) return null;
+    const raw = new Uint8Array(24); this.parts.forEach((p, k) => raw.set(p, 8 * k)); this.parts = [];
+    const dv = new DataView(raw.buffer);
+    return [0, 1, 2, 3, 4, 5].map(k => dv.getFloat32(4 * k, true));
+  }
+}
+
+function parseVersion(d) {
+  const bytes = d[1] === CMD.VERSION ? d.slice(2) : d.slice(1);
+  return String.fromCharCode(...bytes).replace(/\0+$/, "").trim();
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Talks to the sensor through a transport { write(Uint8Array), read() -> Promise<Uint8Array|null>, close() }.
+// Tries the stream commands first; if no data arrives within 1 s it polls with command 05
+// (firmware L1.0.1 acknowledges 02/03 in CAN mode but streams nothing).
+class PX6DClient {
+  constructor(transport, { deviceId = 0x7F, rate = "max", timer = null, onSample = () => {}, onFrame = null, autoCan = true } = {}) {
+    // autoCan: a sensor in CANFD mode answers commands, but its 24-byte data frames are invisible to a
+    // CAN 2.0 adapter. The switch command (manual 5.5) is sent before polling; it is harmless when the
+    // sensor is already in CAN mode. The switch only takes effect after a power cycle.
+    Object.assign(this, { transport, deviceId, onSample, onFrame, autoCan });
+    this.canSwitchSent = false;
+    this.period = rate === "max" ? 0 : 1 / Number(rate);
+    this.streamRate = rate === "max" ? 1000 : Number(rate);
+    this.timer = timer || ((ms, fn) => setTimeout(fn, ms));
+    this.status = "Opening…"; this.state = "wait";       // wait | ok | warn | error
+    this.version = ""; this.polling = false; this.streaming = false;
+    this.dropped = 0; this.tareCount = 0; this.closed = false; this.adapterError = "";
+    this.pending = false; this.pendingAt = 0; this.nextPoll = 0; this.lastData = 0; this.waitingTimer = false;
+    this.replyHandlers = [];
+  }
+  now() { return performance.now() / 1000; }
+  send(bytes) {
+    const d = Array.from(bytes); while (d.length < 8) d.push(0);
+    return this.transport.write(encodeCanFrame(0x200 + this.deviceId, d)).catch(() => {});
+  }
+  startStream() {
+    if (this.streamRate >= 1000) this.send([CMD.STREAM_1K]);
+    else this.send([CMD.SET_RATE, Math.max(1, Math.min(255, Math.round(this.streamRate / 4)))]);
+  }
+  async run() {
+    this.parser = new FrameParser(); this.assembler = new WrenchAssembler(this.deviceId);
+    this.send([CMD.STOP]); await sleep(50);
+    this.send([CMD.VERSION]); await sleep(60);
+    this.startStream();
+    this.lastData = this.now();
+    this.status = "Waiting for sensor data…";
+    const watchdog = setInterval(() => this.watchdog(), 100);
+    try {
+      while (!this.closed) {
+        const chunk = await this.transport.read();
+        if (!chunk) break;
+        this.handle(chunk);
+      }
+    } finally {
+      clearInterval(watchdog);
+      this.streaming = false;
+    }
+  }
+  handle(chunk) {
+    for (const f of this.parser.feed(chunk)) {
+      if (this.onFrame) this.onFrame(f);
+      if (f.kind !== 0x11) { if ([0x01, 0x02, 0xEE].includes(f.kind)) this.adapterError = ` (adapter error 0x${f.kind.toString(16)})`; continue; }
+      if (f.id === 0x180 + this.deviceId) { this.reply(f.data); continue; }
+      const w = this.assembler.feed(f);
+      if (!w) continue;
+      const t = this.now();
+      this.lastData = t; this.streaming = true; this.state = "ok"; this.canSwitchSent = false;
+      this.status = this.polling ? "Receiving (polling)" : "Receiving (stream)";
+      this.onSample(t, w);
+      if (this.polling) { this.pending = false; this.schedulePoll(); }
+    }
+    this.dropped = this.assembler.dropped;
+  }
+  reply(d) {
+    if (d[1] === CMD.TARE && d[0] === 0) this.tareCount++;
+    else if (d[1] === CMD.VERSION || d[1] >= 0x20) this.version = parseVersion(d);
+    const handlers = this.replyHandlers; this.replyHandlers = [];
+    for (const h of handlers) if (!h(d)) this.replyHandlers.push(h);
+  }
+  // Sends a command and resolves with the 0x1FF reply whose cmd byte matches, or null after timeoutMs.
+  command(bytes, timeoutMs = 500) {
+    return new Promise(resolve => {
+      const done = d => { if (d[1] !== bytes[0]) return false; clearTimeout(timer); resolve(d); return true; };
+      const timer = setTimeout(() => { this.replyHandlers = this.replyHandlers.filter(h => h !== done); resolve(null); }, timeoutMs);
+      this.replyHandlers.push(done);
+      this.send(bytes);
+    });
+  }
+  schedulePoll() {
+    if (!this.polling || this.pending || this.closed || this.waitingTimer) return;
+    const now = this.now();
+    if (now >= this.nextPoll) {
+      this.pending = true; this.pendingAt = now;
+      this.nextPoll = Math.max(this.nextPoll + this.period, now - this.period);
+      this.send([CMD.SINGLE]);
+    } else {
+      this.waitingTimer = true;
+      this.timer((this.nextPoll - now) * 1000, () => { this.waitingTimer = false; this.schedulePoll(); });
+    }
+  }
+  watchdog() {
+    const now = this.now();
+    if (this.polling) {
+      if (this.pending && now - this.pendingAt > 0.05) { this.pending = false; this.schedulePoll(); }
+      if (now - this.lastData > 2) {
+        this.streaming = false; this.state = "error";
+        this.status = this.canSwitchSent
+          ? "No force data: the sensor was most likely in CANFD mode and has been switched to CAN 2.0. " +
+            "Power-cycle the sensor now (remove its 9-24 V supply for 3 s); it reconnects by itself."
+          : `Sensor online (firmware ${this.version || "?"}) but no force data${this.adapterError}. ` +
+            "It may be in CANFD mode: Device ▾ → Set sensor to CAN 2.0, then power-cycle the sensor.";
+        this.lastData = now; this.pending = false; this.schedulePoll();
+      }
+    } else if (now - this.lastData > 1) {
+      if (this.version) {
+        this.send([CMD.STOP]);
+        if (this.autoCan) { this.send(SET_CAN_1M); this.canSwitchSent = true; }
+        this.polling = true; this.nextPoll = now; this.lastData = now;
+        this.schedulePoll();
+      } else {
+        this.state = "warn";
+        this.status = this.canSwitchSent
+          ? "Waiting for the sensor: power-cycle it (remove its 9-24 V supply for 3 s) so the switch to CAN 2.0 takes effect."
+          : `Adapter open, no answer from the sensor${this.adapterError}. Check the 9-24 V supply, ` +
+            "CANH/CANL, termination and device ID, or power-cycle the sensor.";
+        this.send([CMD.VERSION]); this.startStream(); this.lastData = now;
+      }
+    }
+  }
+  async close() {
+    if (this.closed) return;
+    this.closed = true;
+    try { await this.send([CMD.STOP]); } catch (e) { /* port already gone */ }
+  }
+}
+
+// Simulated adapter + sensor at the byte level. Like the real L1.0.1 firmware, it only answers 05 with data.
+class DemoTransport {
+  constructor(deviceId = 0x7F, { fdMode = false, timer = null } = {}) {
+    this.timer = timer || ((ms, fn) => setTimeout(fn, ms));   // a worker timer gives ~1 ms like the real link
+    this.deviceId = deviceId; this.queue = []; this.wait = null; this.t0 = performance.now() / 1000; this.closed = false;
+    this.fdMode = fdMode; this.fdAfterReboot = fdMode; this.hung = false; this.commands = [];
+  }
+  powerCycle() { this.fdMode = this.fdAfterReboot; this.hung = false; }
+  push(bytes) { this.queue.push(bytes); if (this.wait) { const w = this.wait; this.wait = null; w(); } }
+  packet(id, data) {
+    const p = new Uint8Array(16); p[0] = 0xAA; p[1] = 0x11; p[2] = 8;
+    p[3] = id & 0xFF; p[4] = id >> 8; p.set(data, 7); p[15] = 0x55; return p;
+  }
+  async write(p) {
+    const id = p[13] | p[14] << 8;
+    if (id !== 0x200 + this.deviceId) return;
+    const cmd = p[21];
+    if (this.hung) return;
+    this.commands.push([cmd, p[22]]);
+    if (cmd === CMD.PORT) this.fdAfterReboot = p[22] === 1;
+    if (cmd === CMD.SINGLE && this.fdMode) { this.hung = true; return; }   // like the real sensor in CANFD mode
+    if (cmd === CMD.SINGLE) {
+      this.timer(1, () => {
+        const raw = new Uint8Array(24), dv = new DataView(raw.buffer);
+        DemoTransport.wrench(performance.now() / 1000 - this.t0).forEach((v, k) => dv.setFloat32(4 * k, v, true));
+        const out = new Uint8Array(48);
+        [0x280, 0x380, 0x480].forEach((b, k) => out.set(this.packet(b + this.deviceId, raw.slice(8 * k, 8 * k + 8)), 16 * k));
+        this.push(out);
+      });
+      return;
+    }
+    const body = cmd === CMD.VERSION ? [0, 7, 0x53, 0x49, 0x4D, 0x31, 0x2E, 0x30] : [0, cmd, 0, 0, 0, 0, 0, 0];
+    setTimeout(() => this.push(this.packet(0x180 + this.deviceId, body)), 1);
+  }
+  read() {
+    if (this.closed) return Promise.resolve(null);
+    if (this.queue.length) { const q = this.queue; this.queue = []; let n = 0; q.forEach(b => n += b.length);
+      const out = new Uint8Array(n); let o = 0; q.forEach(b => { out.set(b, o); o += b.length; }); return Promise.resolve(out); }
+    return new Promise(r => { this.wait = r; }).then(() => this.read());
+  }
+  async close() { this.closed = true; if (this.wait) this.wait(); }
+  static wrench(t) {
+    const g = () => { let s = 0; for (let i = 0; i < 6; i++) s += Math.random(); return s - 3; };
+    const mag = 18 + 10 * Math.sin(0.5 * t), az = 0.9 * t, el = 0.9 * Math.sin(0.37 * t);
+    const f = [mag * Math.cos(el) * Math.cos(az), mag * Math.cos(el) * Math.sin(az), mag * Math.sin(el)];
+    const r = [0.02, -0.015, 0.04];
+    const m = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    return [...f.map(v => v + 0.05 * g()), ...m.map(v => v + 0.003 * g())];
+  }
+}
+
+// ---------------------------------------------------------------- filters
+// Adaptive: One Euro filter (Casiez et al. 2012). Smooth when the signal is steady, low lag when it moves.
+// The speed term is normalised by each axis' full scale, so one setting suits forces and torques.
+class OneEuro {
+  constructor(minCutoff, beta, fullScale) { Object.assign(this, { minCutoff, beta, fullScale }); this.reset(); }
+  reset() { this.x = null; this.dx = 0; this.t = 0; }
+  static alpha(cutoff, dt) { return 1 / (1 + 1 / (2 * Math.PI * cutoff * dt)); }
+  step(x, t) {
+    if (this.x === null) { this.x = x; this.t = t; return x; }
+    const dt = Math.min(Math.max(t - this.t, 1e-4), 0.5); this.t = t;
+    const rawDx = (x - this.x) / dt;
+    this.dx += OneEuro.alpha(1.0, dt) * (rawDx - this.dx);
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.dx) / this.fullScale;
+    this.x += OneEuro.alpha(cutoff, dt) * (x - this.x);
+    return this.x;
+  }
+}
+
+// Low-pass: 2nd-order Butterworth biquad. The sample rate is measured, because polling is host-timed.
+class Butterworth {
+  constructor(cutoff) { this.cutoff = cutoff; this.reset(); }
+  reset() { this.fs = 0; this.z1 = this.z2 = 0; this.t = null; this.dtAvg = 0; this.started = false; }
+  design(fs) {
+    const fc = Math.min(this.cutoff, 0.45 * fs), w = 2 * Math.PI * fc / fs, cw = Math.cos(w), al = Math.sin(w) / Math.SQRT2;
+    const a0 = 1 + al;
+    this.b0 = (1 - cw) / 2 / a0; this.b1 = (1 - cw) / a0; this.b2 = this.b0; this.a1 = -2 * cw / a0; this.a2 = (1 - al) / a0;
+    this.fs = fs;
+    if (this.started) this.settle(this.y);   // keep the output continuous when the measured rate changes
+  }
+  settle(v) { this.z2 = (this.b2 - this.a2) * v; this.z1 = (this.b1 - this.a1) * v + this.z2; }
+  step(x, t) {
+    if (this.t !== null) { const dt = t - this.t; if (dt > 0 && dt < 0.5) this.dtAvg = this.dtAvg ? 0.98 * this.dtAvg + 0.02 * dt : dt; }
+    this.t = t;
+    const fs = this.dtAvg ? 1 / this.dtAvg : 500;
+    if (!this.fs || Math.abs(fs - this.fs) / this.fs > 0.05) this.design(fs);
+    if (!this.started) { this.started = true; this.settle(x); this.y = x; return x; }
+    const y = this.b0 * x + this.z1;
+    this.y = y;
+    this.z1 = this.b1 * x - this.a1 * y + this.z2;
+    this.z2 = this.b2 * x - this.a2 * y;
+    return y;
+  }
+}
+
+// Recording: picks samples at a fixed save rate from the incoming stream and formats CSV rows.
+class Decimator {
+  constructor(rate) { this.period = rate > 0 ? 1 / rate : 0; this.next = null; }
+  take(t) {
+    if (!this.period) return true;
+    if (this.next === null || t - this.next > this.period) this.next = t;   // start, or after a gap
+    if (t + 1e-9 < this.next) return false;
+    this.next += this.period;
+    return true;
+  }
+}
+
+function csvHeader(cols) {
+  const names = AXES.map((a, i) => `${a}_${UNITS[i] === "N" ? "N" : "Nm"}`);
+  const head = ["time_s", "unix_time_s"];
+  if (cols.raw) head.push(...names);
+  if (cols.filtered) head.push(...names.map(n => n + "_filt"));
+  return head.join(",") + "\n";
+}
+
+function csvRow(tRel, unixS, raw, filt, cols) {
+  const fmt = (v, i) => v.toFixed(i < 3 ? 5 : 6);
+  const parts = [tRel.toFixed(6), unixS.toFixed(4)];
+  if (cols.raw) parts.push(...raw.map(fmt));
+  if (cols.filtered) parts.push(...filt.map(fmt));
+  return parts.join(",") + "\n";
+}
+
+function recordingName(date, label) {
+  const p = n => String(n).padStart(2, "0");
+  const stamp = `${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}_${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
+  const clean = (label || "").trim().replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  return `paxini6d_${stamp}${clean ? "_" + clean : ""}.csv`;
+}
+
+function niceCeil(x, floor) {
+  x = Math.max(x, floor);
+  const base = Math.pow(10, Math.floor(Math.log10(x)));
+  for (const k of [1, 1.5, 2, 3, 5, 7.5, 10]) if (k * base >= x * (1 - 1e-9)) return k * base;
+  return 10 * base;
+}
+
+if (typeof module !== "undefined") module.exports = { AXES, CMD, SET_CAN_1M, encodeCanFrame, FrameParser, WrenchAssembler,
+  parseVersion, PX6DClient, DemoTransport, OneEuro, Butterworth, Decimator, csvHeader, csvRow, recordingName, niceCeil };
+// ======================================================================= CORE-END
+
+if (typeof document !== "undefined") (() => {
+const $ = id => document.getElementById(id);
+const setHTML = (id, html) => { const el = $(id); if (el._html !== html) { el.innerHTML = html; el._html = html; } };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const COLORS = { x: css("--x"), y: css("--y"), z: css("--z"), moment: css("--moment"), ink: css("--ink"),
+  ink2: css("--ink2"), ink3: css("--ink3"), grid: css("--grid"), surface: css("--surface"),
+  good: css("--good"), warning: css("--warning"), critical: css("--critical") };
+const AXIS_COLORS = [COLORS.x, COLORS.y, COLORS.z];
+const WINDOW_S = 10;
+
+// ---------------------------------------------------------------- settings (persisted)
+const saved = JSON.parse(localStorage.getItem("px6d-settings") || "{}");
+const settings = Object.assign({ rate: "max", filter: "adaptive", slider: 50, saveRate: "100", colRaw: true,
+  colFilt: false, colZero: true, autoStop: 0, devId: "7F", autoCan: true }, saved);
+const persist = () => localStorage.setItem("px6d-settings", JSON.stringify(settings));
+
+// ---------------------------------------------------------------- data store
+const CAP = 1 << 17;
+const store = { t: new Float64Array(CAP), raw: [...Array(6)].map(() => new Float32Array(CAP)),
+  filt: [...Array(6)].map(() => new Float32Array(CAP)), head: 0, size: 0 };
+function storePush(t, raw, filt) {
+  const i = store.head;
+  store.t[i] = t; for (let k = 0; k < 6; k++) { store.raw[k][i] = raw[k]; store.filt[k][i] = filt[k]; }
+  store.head = (i + 1) % CAP; store.size = Math.min(store.size + 1, CAP);
+}
+const idx = j => (store.head - store.size + j + CAP) % CAP;     // j = 0 … size-1, oldest first
+function lastIndexAtOrBefore(t) {
+  let lo = 0, hi = store.size - 1;
+  if (hi < 0 || store.t[idx(0)] > t) return -1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (store.t[idx(mid)] <= t) lo = mid; else hi = mid - 1; }
+  return lo;
+}
+
+let offset = [0, 0, 0, 0, 0, 0];
+let filters = null;
+function makeFilters() {
+  const s = settings.slider / 100;
+  if (settings.filter === "adaptive") {
+    const minCut = 20 * Math.pow(0.5 / 20, s);          // 20 Hz … 0.5 Hz
+    filters = FULL_SCALE.map(fs => new OneEuro(minCut, 8, fs));
+    $("filterValue").textContent = `${minCut.toFixed(minCut < 2 ? 2 : 1)} Hz min`;
+    $("filterSlider").title = "Smoothing: right = smoother at rest";
+  } else if (settings.filter === "lowpass") {
+    const cut = 100 * Math.pow(1 / 100, s);              // 100 Hz … 1 Hz
+    filters = FULL_SCALE.map(() => new Butterworth(cut));
+    $("filterValue").textContent = `${cut.toFixed(cut < 10 ? 1 : 0)} Hz`;
+    $("filterSlider").title = "Cut-off frequency: right = smoother, more lag";
+  } else {
+    filters = null; $("filterValue").textContent = "";
+  }
+  $("filterSlider").disabled = !filters;
+}
+
+// ---------------------------------------------------------------- connection
+let client = null, transport = null, port = null, isDemo = false, lastPort = null;
+const deviceId = () => { const v = parseInt(settings.devId, 16); return Number.isInteger(v) && v >= 0 && v <= 0x7F ? v : 0x7F; };
+
+function onSample(t, w) {
+  const filt = filters ? w.map((v, k) => filters[k].step(v, t)) : w;
+  storePush(t, w, filt);
+  recorder.sample(t, w, filt);
+}
+
+// Workers are not throttled in background tabs, so polling keeps its rate while recording.
+let workerTimer = null;
+try {
+  const src = "onmessage = e => setTimeout(() => postMessage(e.data.id), e.data.ms);";
+  const worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  const callbacks = new Map(); let nextId = 0;
+  worker.onmessage = e => { const fn = callbacks.get(e.data); callbacks.delete(e.data); if (fn) fn(); };
+  workerTimer = (ms, fn) => { const id = nextId++; callbacks.set(id, fn); worker.postMessage({ id, ms }); };
+} catch (e) { workerTimer = null; }
+
+class SerialTransport {
+  constructor(port) { this.port = port; }
+  async open() {
+    await this.port.open({ baudRate: 921600, bufferSize: 65536 });
+    this.reader = this.port.readable.getReader(); this.writer = this.port.writable.getWriter();
+  }
+  write(bytes) { return this.writer.write(bytes); }
+  async read() { try { const { value, done } = await this.reader.read(); return done ? null : value; } catch (e) { return null; } }
+  async close() {
+    try { await this.reader.cancel(); } catch (e) {}
+    try { this.reader.releaseLock(); } catch (e) {}
+    try { await this.writer.close(); } catch (e) {}
+    try { this.writer.releaseLock(); } catch (e) {}
+    try { await this.port.close(); } catch (e) {}
+  }
+}
+
+async function disconnect() {
+  const c = client, tr = transport;
+  client = null; transport = null; port = null; isDemo = false;
+  if (c) await c.close();
+  if (tr) await tr.close();
+  updateButtons();
+}
+
+async function start(tr, demo) {
+  await disconnect();
+  transport = tr; isDemo = demo;
+  store.size = 0; store.head = 0; offset = [0, 0, 0, 0, 0, 0]; makeFilters();
+  client = new PX6DClient(tr, { deviceId: deviceId(), rate: settings.rate, timer: workerTimer, onSample, autoCan: settings.autoCan });
+  const me = client;
+  updateButtons();
+  me.run().then(() => {
+    if (client === me) { me.state = "error"; me.status = "Connection lost. Reconnects when the adapter is plugged in again."; me.streaming = false; }
+  });
+}
+
+async function connectPort(p) {
+  const tr = new SerialTransport(p);
+  try { await tr.open(); }
+  catch (e) { toast(`Could not open the port: ${e.message}. Close other programs using it (e.g. the Python viewer).`); return; }
+  lastPort = p; port = p;
+  await start(tr, false);
+}
+
+$("connectBtn").onclick = async () => {
+  if (!("serial" in navigator)) { toast("This browser has no Web Serial. Open the file in Chrome or Edge."); return; }
+  try { await connectPort(await navigator.serial.requestPort()); }
+  catch (e) { if (e.name !== "NotFoundError") toast(e.message); }
+};
+$("demoBtn").onclick = () => { lastPort = null; start(new DemoTransport(deviceId(), { timer: workerTimer }), true); };
+$("disconnectBtn").onclick = () => { lastPort = null; closeMenu(); disconnect(); };
+if ("serial" in navigator) {
+  navigator.serial.addEventListener("connect", e => { if (lastPort && e.target === lastPort && !client) connectPort(lastPort); });
+  navigator.serial.addEventListener("disconnect", e => { if (client && e.target === port) { transport && transport.close(); } });
+  navigator.serial.getPorts().then(ports => { if (ports.length === 1 && !client) connectPort(ports[0]); });
+}
+window.addEventListener("beforeunload", () => { if (client) client.send([CMD.STOP]); });
+
+function updateButtons() {
+  $("connectBtn").textContent = client && !isDemo ? "Reconnect…" : "Connect";
+  $("tareBtn").disabled = !client || isDemo;
+  $("setCanBtn").disabled = !client || isDemo;
+  $("disconnectBtn").disabled = !client;
+}
+
+// ---------------------------------------------------------------- toolbar
+const rateSel = $("rateSel"); rateSel.value = settings.rate;
+rateSel.onchange = () => { settings.rate = rateSel.value; persist(); if (client) isDemo ? $("demoBtn").onclick() : lastPort && connectPort(lastPort); };
+const filterSel = $("filterSel"), slider = $("filterSlider");
+filterSel.value = settings.filter; slider.value = settings.slider;
+filterSel.onchange = () => { settings.filter = filterSel.value; persist(); makeFilters(); };
+slider.oninput = () => { settings.slider = Number(slider.value); persist(); makeFilters(); };
+makeFilters();
+
+function latest() { return store.size ? idx(store.size - 1) : -1; }
+$("zeroBtn").onclick = () => {
+  const i = latest(); if (i < 0) return;
+  const t1 = store.t[i]; const sum = [0, 0, 0, 0, 0, 0]; let n = 0;
+  for (let j = store.size - 1; j >= 0; j--) { const k = idx(j); if (store.t[k] < t1 - 0.3) break; for (let a = 0; a < 6; a++) sum[a] += store.raw[a][k]; n++; }
+  offset = sum.map(s => s / n);
+};
+$("clearZeroBtn").onclick = () => { offset = [0, 0, 0, 0, 0, 0]; };
+let pausedAt = null;
+const togglePause = () => { pausedAt = pausedAt === null ? performance.now() / 1000 : null; $("pauseBtn").textContent = pausedAt === null ? "Pause" : "Resume"; };
+$("pauseBtn").onclick = togglePause;
+document.addEventListener("keydown", e => { if (e.code === "Space" && !/INPUT|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); togglePause(); } });
+
+// device menu
+const menu = $("menu");
+const closeMenu = () => menu.classList.remove("open");
+$("menuBtn").onclick = e => {
+  e.stopPropagation();
+  const r = $("menuBtn").getBoundingClientRect(), m = document.querySelector("main").getBoundingClientRect();
+  menu.style.top = `${r.bottom - m.top + 4}px`; menu.style.right = `${m.right - r.right}px`;
+  menu.classList.toggle("open");
+};
+document.addEventListener("click", e => { if (!menu.contains(e.target)) closeMenu(); });
+$("devId").value = settings.devId;
+$("autoCan").checked = settings.autoCan;
+$("autoCan").onchange = () => { settings.autoCan = $("autoCan").checked; persist(); if (client) client.autoCan = settings.autoCan; };
+$("devId").onchange = () => { settings.devId = $("devId").value.trim().toUpperCase(); persist(); toast("Device ID is used from the next connection."); };
+$("tareBtn").onclick = async () => {
+  closeMenu();
+  if (!client) return;
+  const r = await client.command([CMD.TARE, 0x01]);
+  if (r && r[0] === 0) { offset = [0, 0, 0, 0, 0, 0]; toast("Sensor confirmed the tare."); } else toast("No confirmation from the sensor.");
+};
+$("setCanBtn").onclick = async () => {
+  closeMenu();
+  if (!client || !confirm("Switch the sensor's port to CAN 2.0 at 1 Mbps?\n\nUse this if the sensor answers but sends no force data (it is in CANFD mode). Power-cycle the sensor afterwards.")) return;
+  const r = await client.command(SET_CAN_1M);
+  toast(r && r[0] === 0 ? "Sensor confirmed. Power-cycle the sensor now." : "No confirmation from the sensor.");
+};
+
+let toastTimer = null;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", 5000); }
+
+// ---------------------------------------------------------------- recording
+const idb = {
+  open() { return new Promise((res, rej) => { const r = indexedDB.open("px6d", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async get(k) { const db = await this.open(); return new Promise(res => { const r = db.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => res(r.result); r.onerror = () => res(undefined); }); },
+  async set(k, v) { const db = await this.open(); return new Promise(res => { const tx = db.transaction("kv", "readwrite"); tx.objectStore("kv").put(v, k); tx.oncomplete = res; tx.onerror = res; }); },
+};
+const canPickFolder = "showDirectoryPicker" in window;
+let folder = null;
+idb.get("folder").then(h => { if (h) { folder = h; showFolder(); } }).catch(() => {});
+function showFolder() {
+  $("folderName").value = folder ? folder.name : (canPickFolder ? "Not chosen (Downloads)" : "Downloads");
+  if (!canPickFolder) { $("folderBtn").disabled = true; $("folderHint").textContent = "This browser saves to Downloads. Use Chrome or Edge to pick a folder."; }
+}
+showFolder();
+$("folderBtn").onclick = async () => {
+  try { folder = await window.showDirectoryPicker({ id: "px6d-data", mode: "readwrite" }); await idb.set("folder", folder); showFolder(); }
+  catch (e) { if (e.name !== "AbortError") toast(e.message); }
+};
+
+const recorder = {
+  active: false, rows: 0, bytes: 0, chunks: [], buf: "", chain: Promise.resolve(), writable: null,
+  async start() {
+    if (this.active) return;
+    if (!client) { toast("Connect the sensor (or Demo) first."); return; }
+    const cols = { raw: settings.colRaw, filtered: settings.colFilt };
+    if (!cols.raw && !cols.filtered) { toast("Choose at least one column type."); openDrawer(); return; }
+    if (cols.filtered && !filters) toast("Filter is Off, so filtered columns equal raw values.");
+    const name = recordingName(new Date(), $("fileLabel").value);
+    this.writable = null; this.where = "Downloads";
+    if (folder) {
+      try {
+        if ((await folder.queryPermission({ mode: "readwrite" })) !== "granted" &&
+            (await folder.requestPermission({ mode: "readwrite" })) !== "granted") throw new Error("permission denied");
+        const fh = await folder.getFileHandle(name, { create: true });
+        this.writable = await fh.createWritable(); this.where = folder.name;
+      } catch (e) { toast(`Cannot write to "${folder.name}" (${e.message}); saving to Downloads instead.`); this.writable = null; }
+    }
+    Object.assign(this, { active: true, name, cols, rows: 0, bytes: 0, chunks: [], buf: "", t0: null, last: null,
+      zero: settings.colZero ? offset.slice() : [0, 0, 0, 0, 0, 0], decimator: new Decimator(Number(settings.saveRate)),
+      autoStop: Math.max(0, Number(settings.autoStop) || 0), startedWall: Date.now() });
+    this.write(csvHeader(cols));
+    this.flusher = setInterval(() => this.flush(), 500);
+    updateRecUI();
+  },
+  sample(t, raw, filt) {
+    if (!this.active || !this.decimator.take(t)) return;
+    if (this.t0 === null) this.t0 = t;
+    const z = this.zero;
+    this.buf += csvRow(t - this.t0, (performance.timeOrigin + t * 1000) / 1000,
+      raw.map((v, k) => v - z[k]), filt.map((v, k) => v - z[k]), this.cols);
+    this.rows++; this.last = t;
+    if (this.autoStop && t - this.t0 >= this.autoStop) this.stop();
+  },
+  write(text) {
+    this.bytes += text.length;
+    if (this.writable) { const w = this.writable; this.chain = this.chain.then(() => w.write(text)).catch(e => this.fail(e)); }
+    else this.chunks.push(text);
+  },
+  flush() { if (this.buf) { this.write(this.buf); this.buf = ""; } updateRecUI(); },
+  fail(e) { toast(`Writing failed: ${e.message}. The rest is kept in memory and downloaded on Stop.`); this.writable = null; },
+  async stop() {
+    if (!this.active) return;
+    this.active = false; clearInterval(this.flusher); this.flush();
+    const { name, rows } = this;
+    if (this.writable) { const w = this.writable; this.chain = this.chain.then(() => w.close()).catch(e => this.fail(e)); await this.chain; }
+    if (!this.writable || this.chunks.length) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(this.chunks, { type: "text/csv" })); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    }
+    this.chunks = [];
+    const dur = this.last !== null && this.t0 !== null ? this.last - this.t0 : 0;
+    recent.unshift(`${name} · ${rows} rows · ${dur.toFixed(1)} s · ${this.writable ? this.where : "Downloads"}`);
+    toast(`Saved ${name} (${rows} rows) to ${this.writable ? this.where : "Downloads"}.`);
+    updateRecUI();
+  },
+};
+const recent = [];
+
+const drawer = $("drawer");
+const openDrawer = () => { drawer.classList.add("open"); $("recPanelBtn").textContent = "Recording ◂"; };
+$("recPanelBtn").onclick = () => { drawer.classList.toggle("open"); $("recPanelBtn").textContent = drawer.classList.contains("open") ? "Recording ◂" : "Recording ▸"; };
+$("drawerClose").onclick = () => { drawer.classList.remove("open"); $("recPanelBtn").textContent = "Recording ▸"; };
+const toggleRec = () => recorder.active ? recorder.stop() : recorder.start();
+$("saveBtn").onclick = toggleRec;
+$("recStart").onclick = toggleRec;
+
+const bindSetting = (id, key, prop = "value", conv = v => v) => {
+  const el = $(id); el[prop] = settings[key];
+  el.onchange = el.oninput = () => { settings[key] = conv(el[prop]); persist(); updateRecUI(); };
+};
+bindSetting("saveRate", "saveRate");
+bindSetting("colRaw", "colRaw", "checked");
+bindSetting("colFilt", "colFilt", "checked");
+bindSetting("colZero", "colZero", "checked");
+bindSetting("autoStop", "autoStop", "value", Number);
+$("fileLabel").oninput = () => updateRecUI();
+
+let measuredHz = 0;
+function updateRecUI() {
+  const r = recorder;
+  $("saveBtn").classList.toggle("rec", r.active);
+  $("recStart").classList.toggle("rec", r.active);
+  const el = r.active && r.t0 !== null ? (r.last - r.t0) : 0;
+  $("saveLabel").textContent = r.active ? `Stop  ${fmtTime(el)}` : "Save";
+  $("recStart").textContent = r.active ? "Stop recording" : "Start recording";
+  for (const id of ["saveRate", "colRaw", "colFilt", "colZero", "autoStop", "fileLabel", "folderBtn"]) $(id).disabled = r.active || (id === "folderBtn" && !canPickFolder);
+  $("namePreview").textContent = `File: ${r.active ? r.name : recordingName(new Date(), $("fileLabel").value)}`;
+  const sr = Number(settings.saveRate);
+  $("rateWarn").textContent = sr && measuredHz && sr > measuredHz * 1.05
+    ? `Sensor delivers about ${measuredHz} Hz, so rows come at most at that rate.` : "";
+  $("recStats").innerHTML = r.active || r.rows ? [
+    ["Status", r.active ? "<span style='color:var(--critical)'>● Recording</span>" : "Stopped"],
+    ["File", r.name], ["Saving to", r.writable ? r.where : "Downloads (on Stop)"],
+    ["Duration", fmtTime(el || (r.last !== null && r.t0 !== null ? r.last - r.t0 : 0))],
+    ["Rows", r.rows.toLocaleString()], ["Size", fmtBytes(r.bytes + r.buf.length)],
+    ["Row rate", el > 0.5 ? `${(r.rows / el).toFixed(0)} Hz` : "—"],
+  ].map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join("") : "";
+  $("recentList").innerHTML = recent.length ? recent.map(s => `<li>${s}</li>`).join("") : "<li>No recordings yet.</li>";
+}
+const fmtTime = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+const fmtBytes = n => n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e3).toFixed(0)} kB`;
+updateRecUI();
+
+// ---------------------------------------------------------------- canvases
+function fitCanvas(c) {
+  const dpr = window.devicePixelRatio || 1, r = c.getBoundingClientRect();
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: r.width, h: r.height };
+}
+
+// ---------------------------------------------------------------- 6 plots
+const plotCanvas = $("plotCanvas");
+let cursorX = null, plotLayout = [];
+plotCanvas.addEventListener("mousemove", e => {
+  const r = plotCanvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  cursorX = null;
+  for (const p of plotLayout) if (x >= p.x && x <= p.x + p.w && y >= p.y - 22 && y <= p.y + p.h) cursorX = -WINDOW_S + (x - p.x) / p.w * WINDOW_S;
+});
+plotCanvas.addEventListener("mouseleave", () => { cursorX = null; });
+
+function drawPlots(now, view) {
+  const { ctx, w, h } = fitCanvas(plotCanvas);
+  ctx.clearRect(0, 0, w, h);
+  const padL = 52, padR = 14, padT = 30, padB = 34, gapX = 26, gapY = 30;
+  const pw = (w - 2 * padL - padR - gapX) / 2 + padL / 2, ph = (h - padT - padB - 2 * gapY) / 3;
+  plotLayout = [];
+  const n = store.size, start = lastIndexAtOrBefore(now - WINDOW_S - 0.2);
+  const from = Math.max(0, start), to = lastIndexAtOrBefore(now);
+  const useFilt = !!filters;
+
+  for (let col = 0; col < 2; col++) {
+    let peak = 0;
+    for (let j = from; j <= to && j >= 0; j++) { const i = idx(j); for (let r = 0; r < 3; r++) { const a = col * 3 + r; const v = Math.abs(store.raw[a][i] - offset[a]); if (v > peak) peak = v; } }
+    const span = niceCeil(peak * 1.05, col ? 0.05 : 1);
+    for (let row = 0; row < 3; row++) {
+      const a = col * 3 + row;
+      const x0 = padL + col * (pw - padL / 2 + gapX + padL / 2), y0 = padT + row * (ph + gapY), pwi = pw - padL / 2 - 4;
+      plotLayout.push({ x: x0, y: y0, w: pwi, h: ph });
+      const Y = v => y0 + ph / 2 - (v / span) * (ph / 2) * 0.96, X = t => x0 + (t - (now - WINDOW_S)) / WINDOW_S * pwi;
+      // grid + ticks
+      ctx.font = "11px -apple-system, Segoe UI, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+      const ticks = [-span, -span / 2, 0, span / 2, span];
+      for (const tv of ticks) {
+        const yy = Math.round(Y(tv)) + 0.5;
+        ctx.strokeStyle = tv === 0 ? COLORS.ink3 : "#262626"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(x0 + pwi, yy); ctx.stroke();
+        ctx.fillStyle = COLORS.ink2; ctx.fillText(+tv.toPrecision(3) + "", x0 - 6, yy);
+      }
+      ctx.strokeStyle = COLORS.grid; ctx.beginPath(); ctx.moveTo(x0 + 0.5, y0); ctx.lineTo(x0 + 0.5, y0 + ph); ctx.stroke();
+      if (row === 2) {
+        ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillStyle = COLORS.ink2;
+        for (let s = -WINDOW_S; s <= 0; s += 2) ctx.fillText(s === 0 ? "now" : `${s} s`, X(now + s), y0 + ph + 6);
+      }
+      // traces: raw (faint when filtered) then filtered, min/max per pixel
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, y0 - 2, pwi, ph + 4); ctx.clip();
+      const traces = useFilt ? [[store.raw[a], 0.28, 1], [store.filt[a], 1, 2]] : [[store.raw[a], 1, 2]];
+      for (const [arr, alpha, lw] of traces) {
+        if (to < 0) break;
+        ctx.globalAlpha = alpha; ctx.strokeStyle = AXIS_COLORS[row]; ctx.lineWidth = lw; ctx.lineJoin = "round";
+        ctx.beginPath();
+        let px = null, mn = 0, mx = 0, first = true;
+        const flush = () => { if (px === null) return; const ya = Y(mn), yb = Y(mx); if (first) { ctx.moveTo(px, ya); first = false; } else ctx.lineTo(px, ya); if (yb !== ya) ctx.lineTo(px, yb); };
+        for (let j = from; j <= to; j++) {
+          const i = idx(j), xx = Math.round(X(store.t[i]) * 2) / 2, v = arr[i] - offset[a];
+          if (xx !== px) { flush(); px = xx; mn = mx = v; } else { if (v < mn) mn = v; if (v > mx) mx = v; }
+        }
+        flush(); ctx.stroke();
+      }
+      ctx.globalAlpha = 1; ctx.restore();
+      // cursor
+      if (view.cursorT !== null) { const cx = Math.round(X(view.cursorT)) + 0.5; ctx.strokeStyle = COLORS.ink2; ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y0 + ph); ctx.stroke(); }
+      // title with value
+      const v = view.values ? view.values[a] : null;
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      let tx = x0;
+      ctx.fillStyle = AXIS_COLORS[row]; ctx.beginPath(); ctx.arc(tx + 4, y0 - 12, 4, 0, 2 * Math.PI); ctx.fill(); tx += 14;
+      ctx.font = "12px -apple-system, Segoe UI, sans-serif"; ctx.fillStyle = COLORS.ink2; ctx.fillText(AXES[a], tx, y0 - 8); tx += ctx.measureText(AXES[a]).width + 6;
+      ctx.font = "600 15px ui-monospace, Menlo, Consolas, monospace"; ctx.fillStyle = COLORS.ink;
+      const txt = v === null ? "—" : (v >= 0 ? "+" : "") + v.toFixed(a < 3 ? 2 : 3);
+      ctx.fillText(txt, tx, y0 - 8); tx += ctx.measureText(txt).width + 5;
+      ctx.font = "12px -apple-system, Segoe UI, sans-serif"; ctx.fillStyle = COLORS.ink2; ctx.fillText(UNITS[a], tx, y0 - 8);
+    }
+  }
+  if (!n) { ctx.fillStyle = COLORS.ink3; ctx.textAlign = "center"; ctx.font = "13px -apple-system, Segoe UI, sans-serif"; ctx.fillText("No data", w / 2, h / 2); }
+}
+
+// ---------------------------------------------------------------- 3D view (canvas, no libraries)
+const sceneCanvas = $("sceneCanvas");
+const cam = { az: 35 * Math.PI / 180, el: 24 * Math.PI / 180, dist: 420 };
+const resetCam = () => Object.assign(cam, { az: 35 * Math.PI / 180, el: 24 * Math.PI / 180, dist: 420 });
+$("resetView").onclick = resetCam;
+let drag = null;
+sceneCanvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY }; sceneCanvas.setPointerCapture(e.pointerId); });
+sceneCanvas.addEventListener("pointermove", e => {
+  if (!drag) return;
+  cam.az -= (e.clientX - drag.x) * 0.008; cam.el = Math.max(-1.45, Math.min(1.45, cam.el + (e.clientY - drag.y) * 0.008));
+  drag = { x: e.clientX, y: e.clientY };
+});
+sceneCanvas.addEventListener("pointerup", () => { drag = null; });
+sceneCanvas.addEventListener("wheel", e => { e.preventDefault(); cam.dist = Math.max(150, Math.min(1500, cam.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+sceneCanvas.addEventListener("dblclick", resetCam);
+
+const ARROW = 80, R_SENSOR = 37.5, H_SENSOR = 24;
+function drawScene(view) {
+  const { ctx, w, h } = fitCanvas(sceneCanvas);
+  ctx.clearRect(0, 0, w, h);
+  const ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+  const d = [ce * ca, ce * sa, se], r = [-sa, ca, 0], u = [-se * ca, -se * sa, ce];
+  const f = Math.min(w, h) * 1.35, cx = w / 2, cy = h * 0.56;
+  const P = p => { const depth = p[0] * d[0] + p[1] * d[1] + p[2] * d[2]; const s = f / (cam.dist - depth);
+    return [cx + (p[0] * r[0] + p[1] * r[1]) * s, cy - (p[0] * u[0] + p[1] * u[1] + p[2] * u[2]) * s, s]; };
+  const line = (pts, color, lw = 1, dash = null) => { ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.setLineDash(dash || []);
+    ctx.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.stroke(); ctx.setLineDash([]); };
+  const circle = (rad, z, n = 72) => [...Array(n + 1)].map((_, i) => { const a = i / n * 2 * Math.PI; return [rad * Math.cos(a), rad * Math.sin(a), z]; });
+  const label = (p, text, color, font = "600 13px -apple-system, Segoe UI, sans-serif") => {
+    const q = P(p); ctx.font = font; ctx.fillStyle = color; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, q[0], q[1]); };
+
+  // reference rings and axes
+  line(circle(ARROW / 2, 0), "rgba(156,156,156,.35)");
+  line(circle(ARROW, 0), "rgba(156,156,156,.5)");
+  for (let k = 0; k < 3; k++) {
+    const e = [0, 0, 0]; e[k] = ARROW + 12;
+    line([k < 2 ? e.map(v => -v) : [0, 0, 0], e], AXIS_COLORS[k], 1.5);
+    label(e.map(v => v * 1.1), "XYZ"[k] + "+", AXIS_COLORS[k]);
+  }
+  // sensor body: front side, top and bottom discs, cable connector on Y-
+  const front = a => { const da = Math.atan2(Math.sin(a - cam.az), Math.cos(a - cam.az)); return Math.abs(da) <= Math.PI / 2; };
+  const arc = z => { const pts = []; for (let i = -36; i <= 36; i++) { const a = cam.az + i / 36 * Math.PI / 2; pts.push([R_SENSOR * Math.cos(a), R_SENSOR * Math.sin(a), z]); } return pts; };
+  const poly = (pts, fill) => { ctx.fillStyle = fill; ctx.beginPath(); pts.forEach((p, i) => { const q = P(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.closePath(); ctx.fill(); };
+  line([[0, -R_SENSOR, -H_SENSOR / 2], [0, -R_SENSOR - 14, -H_SENSOR / 2]], "rgba(184,188,194,.5)", 7);
+  poly(circle(R_SENSOR, -H_SENSOR, 48), "rgba(184,188,194,.07)");
+  poly([...arc(0), ...arc(-H_SENSOR).reverse()], "rgba(184,188,194,.10)");
+  poly(circle(R_SENSOR, 0, 48), "rgba(184,188,194,.13)");
+  line(circle(R_SENSOR, 0, 72), "rgba(184,188,194,.45)");
+  line(arc(-H_SENSOR), "rgba(184,188,194,.35)");
+  for (const s of [-1, 1]) { const a = cam.az + s * Math.PI / 2; line([[R_SENSOR * Math.cos(a), R_SENSOR * Math.sin(a), 0], [R_SENSOR * Math.cos(a), R_SENSOR * Math.sin(a), -H_SENSOR]], "rgba(184,188,194,.35)"); }
+  void front;
+
+  const wv = view.values;
+  if (!wv) { setHTML("readout", `<span class="sub">Waiting for data…</span>`); setHTML("sceneLegend", ""); return; }
+  const fScale = view.fScale, mScale = view.mScale;
+  const F = wv.slice(0, 3).map(v => v / fScale * ARROW), M = wv.slice(3).map(v => v / mScale * ARROW);
+  // trail and projection
+  if (view.trail.length > 1) {
+    for (let i = 1; i < view.trail.length; i++) {
+      ctx.globalAlpha = 0.55 * i / view.trail.length;
+      line([view.trail[i - 1].map(v => v / fScale * ARROW), view.trail[i].map(v => v / fScale * ARROW)], COLORS.ink, 1.5);
+    }
+    ctx.globalAlpha = 1;
+  }
+  line([[0, 0, 0], [F[0], F[1], 0], F], "rgba(156,156,156,.8)", 1, [4, 4]);
+  const arrow = (v, color, lw) => {
+    const len = Math.hypot(...v); if (len < 0.5) return;
+    const head = Math.min(14, 0.5 * len), dir = v.map(c => c / len), base = v.map((c, k) => c - dir[k] * head);
+    line([[0, 0, 0], base], color, lw);
+    const a = P(base), b = P(v), sx = b[0] - a[0], sy = b[1] - a[1], sl = Math.hypot(sx, sy), hw = 5.5 * lw / 2.2 * (a[2] * cam.dist / f) ;
+    ctx.fillStyle = color; ctx.beginPath();
+    if (sl < 2) { ctx.arc(b[0], b[1], hw, 0, 2 * Math.PI); }
+    else { const nx = -sy / sl * hw, ny = sx / sl * hw; ctx.moveTo(b[0], b[1]); ctx.lineTo(a[0] + nx, a[1] + ny); ctx.lineTo(a[0] - nx, a[1] - ny); }
+    ctx.fill();
+  };
+  arrow(M, COLORS.moment, 3);
+  arrow(F, COLORS.ink, 4.5);
+  const nf = Math.hypot(...wv.slice(0, 3)), nm = Math.hypot(...wv.slice(3));
+  const fl = Math.hypot(...F), ml = Math.hypot(...M);
+  if (fl > 4) label(F.map(c => c * (1 + 14 / fl)), `F ${nf.toFixed(2)} N`, COLORS.ink);
+  if (ml > 4) label(M.map(c => c * (1 + 14 / ml)), `M ${nm.toFixed(3)} N·m`, COLORS.moment);
+
+  let dirText = "Force too small for a direction";
+  if (nf > 0.2) {
+    const az = Math.atan2(wv[1], wv[0]) * 180 / Math.PI, el = Math.asin(Math.max(-1, Math.min(1, wv[2] / nf))) * 180 / Math.PI;
+    dirText = `Azimuth ${az >= 0 ? "+" : ""}${az.toFixed(0)}° (X+→Y+) · Elevation ${el >= 0 ? "+" : ""}${el.toFixed(0)}° (→Z+)`;
+  }
+  setHTML("readout", `<span class="big">|F| ${nf.toFixed(2)} N</span><span class="big">|M| ${nm.toFixed(3)} N·m</span><br>` +
+    `<span class="sub">${dirText}${view.cursorT !== null ? ` · cursor ${(view.cursorT - view.now).toFixed(2)} s` : ""}${filters ? " · filtered" : ""}</span>`);
+  setHTML("sceneLegend", `<b style="color:${COLORS.ink}">━▶</b> Force F, outer ring = ${fScale} N &nbsp;&nbsp; ` +
+    `<b style="color:${COLORS.moment}">━▶</b> Torque M (right-hand rule), outer ring = ${mScale} N·m<br>` +
+    "Thin lines: force trail and its projection on the XY plane. Drag to rotate, scroll to zoom, double-click to reset.");
+}
+
+// ---------------------------------------------------------------- frame loop
+function valuesAt(i) { const src = filters ? store.filt : store.raw; return src.map((arr, a) => arr[i] - offset[a]); }
+
+let shownBanner = null;
+function frame() {
+  const nowWall = performance.now() / 1000;
+  const now = pausedAt !== null ? pausedAt : (store.size ? Math.max(nowWall, store.t[latest()]) : nowWall);
+  // status line
+  const c = client;
+  let dot = COLORS.ink3, text = "Not connected. Press Connect and choose the USB2CAN port (USB CDC / usbmodem / COM).";
+  if (c) {
+    const recentN = (() => { const j = lastIndexAtOrBefore(nowWall - 1); return store.size - 1 - j; })();
+    measuredHz = c.streaming ? recentN : 0;
+    dot = { ok: COLORS.good, warn: COLORS.warning, error: COLORS.critical, wait: COLORS.warning }[c.state] || COLORS.ink3;
+    text = (isDemo ? "[Demo] " : "") + c.status;
+    if (c.streaming) text += `  ·  ${measuredHz} Hz`;
+    if (c.version) text += `  ·  firmware ${c.version}`;
+    if (c.dropped) text += `  ·  ${c.dropped} dropped`;
+    const i = latest();
+    if (i >= 0 && c.streaming) {
+      const over = AXES.filter((_, a) => Math.abs(store.raw[a][i]) > FULL_SCALE[a]);
+      if (over.length) { dot = COLORS.critical; text = `⚠ Over range: ${over.join(", ")}  ·  ` + text; }
+    }
+  }
+  if ($("statusText").textContent !== text) { $("statusText").textContent = text; $("status").title = text; }
+  document.querySelector("#status .dot").style.background = dot;
+
+  // which sample to show
+  let shownIdx = latest(), cursorT = null;
+  if (cursorX !== null && store.size) {
+    const j = lastIndexAtOrBefore(now + cursorX);
+    if (j >= 0) { shownIdx = idx(j); cursorT = store.t[shownIdx]; }
+  }
+  const view = { now, cursorT, values: shownIdx >= 0 ? valuesAt(shownIdx) : null, trail: [], fScale: 1, mScale: 0.05 };
+  if (shownIdx >= 0) {
+    const tShow = store.t[shownIdx];
+    const jEnd = lastIndexAtOrBefore(tShow), j3 = Math.max(0, lastIndexAtOrBefore(tShow - 3)), j15 = Math.max(0, lastIndexAtOrBefore(tShow - 1.5));
+    let pf = 0, pm = 0;
+    for (let j = j3; j <= jEnd; j++) { const v = valuesAt(idx(j)); pf = Math.max(pf, Math.hypot(v[0], v[1], v[2])); pm = Math.max(pm, Math.hypot(v[3], v[4], v[5])); }
+    view.fScale = niceCeil(pf, 1); view.mScale = niceCeil(pm, 0.05);
+    const step = Math.max(1, Math.floor((jEnd - j15) / 150));
+    for (let j = j15; j <= jEnd; j += step) view.trail.push(valuesAt(idx(j)).slice(0, 3));
+  }
+  const banner = c ? "" : ("serial" in navigator
+    ? "<h2>PaXini PX6D</h2>Press <b>Connect</b> and choose the USB2CAN port.<br>On Windows it shows as a COM port, on macOS as usbmodem.<br>No sensor at hand? Press <b>Demo</b>."
+    : "<h2>Web Serial not available</h2>Open this file in <b>Chrome</b> or <b>Edge</b>.<br><b>Demo</b> still works here.");
+  if (banner !== shownBanner) { $("banner").innerHTML = banner; shownBanner = banner; }
+  drawPlots(now, view);
+  drawScene(view);
+  if (recorder.active) { const el = recorder.t0 !== null ? recorder.last - recorder.t0 : 0; $("saveLabel").textContent = `Stop  ${fmtTime(el)}`; }
+  requestAnimationFrame(frame);
+}
+setInterval(updateRecUI, 500);
+updateButtons();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

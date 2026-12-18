@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.claude/
+node_modules/
+# recordings stay local
+data/*
+!data/.gitkeep
+# vendor documentation pack (redistribution not cleared)
+PX6D六维力传感器产品资料包/
